@@ -1,0 +1,66 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+mkdir -p /tmp/router-vpn
+LOCK=/tmp/router-vpn/update.lock
+mkdir "$LOCK" 2>/dev/null || exit 0
+TMP="$(mktemp -d /tmp/router-vpn/update.XXXXXX)"
+HAVE_CHECK_LOCK=0
+cleanup() {
+ [ "$HAVE_CHECK_LOCK" = 0 ] || { rm -f /tmp/router-vpn/check.lock/pid; rmdir /tmp/router-vpn/check.lock 2>/dev/null || true; }
+ rm -rf "$TMP"
+ rmdir "$LOCK" 2>/dev/null || true
+}
+trap cleanup EXIT
+URL="$(head -n 1 /root/subscription.txt | tr -d '\r' | sed "1s/$(printf '\357\273\277')//")"
+case "$URL" in https://*) ;; *) logger -t router-vpn 'Subscription must be HTTPS'; exit 1 ;; esac
+ESCAPED="$(printf '%s' "$URL" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+printf 'url = "%s"\n' "$ESCAPED" > "$TMP/curl.conf"
+if ! curl --noproxy '' --config "$TMP/curl.conf" -H 'User-Agent: Happ/4.7.2/Windows' --connect-timeout 7 --max-time 30 --max-filesize 1048576 -fsS -o "$TMP/sub.json" 2>"$TMP/fetch.err"; then
+ logger -t router-vpn 'Subscription refresh failed; current configuration retained'
+ exit 1
+fi
+jq -e 'type=="array" and length>=2' "$TMP/sub.json" >/dev/null
+for ROLE in am1 am2; do
+ case "$ROLE" in
+ am1) LABEL="$(uci -q get router_vpn.main.am1_label || echo amsterdam-1)" ;;
+ am2) LABEL="$(uci -q get router_vpn.main.am2_label || echo amsterdam-2)" ;;
+ esac
+ LABEL="$(printf '%s' "$LABEL" | tr '[:upper:]' '[:lower:]')"
+ OLD=""
+ if [ -f /etc/router-vpn/xray.json ]; then OLD="$(jq -r --arg t "proxy-$ROLE" '.outbounds[]|select(.tag==$t)|.settings.address' /etc/router-vpn/xray.json)"; fi
+ jq --arg label "$LABEL" --arg oldip "$OLD" --arg tag "proxy-$ROLE" -f /etc/router-vpn/select-profile.jq "$TMP/sub.json" > "$TMP/$ROLE.json"
+ jq -e '.protocol=="vless" and (.settings.address|split(".")|length==4 and all(.[];(tonumber? // -1)>=0 and (tonumber? // -1)<=255)) and (.settings.port>0 and .settings.port<=65535)' "$TMP/$ROLE.json" >/dev/null
+done
+jq --slurpfile am1 "$TMP/am1.json" --slurpfile am2 "$TMP/am2.json" '.outbounds=[{"tag":"direct","protocol":"freedom","settings":{}},$am1[0],$am2[0],{"tag":"blocked","protocol":"blackhole"}]' /etc/router-vpn/base.json > "$TMP/config.json"
+XRAY_LOCATION_ASSET=/etc/router-vpn/assets xray run -test -config "$TMP/config.json" > "$TMP/check.log" 2>&1 || { logger -t router-vpn 'New subscription config invalid; current configuration retained'; exit 1; }
+if [ "${1:-}" = --build-only ]; then
+ cp "$TMP/config.json" /etc/router-vpn/xray.json.new
+ chmod 600 /etc/router-vpn/xray.json.new
+ mv /etc/router-vpn/xray.json.new /etc/router-vpn/xray.json
+ exit 0
+fi
+for FILE in current candidate; do
+ case "$FILE" in current) SOURCE=/etc/router-vpn/xray.json ;; candidate) SOURCE="$TMP/config.json" ;; esac
+ jq -S '(.outbounds[]|select(.protocol=="vless")|.streamSettings.realitySettings) |= del(.serverName,.shortId)' "$SOURCE" > "$TMP/$FILE.normalized"
+done
+if [ "${1:-}" != --force ] && cmp -s "$TMP/current.normalized" "$TMP/candidate.normalized"; then
+ logger -t router-vpn 'Subscription checked; connection parameters unchanged'
+ exit 0
+fi
+N=0
+until mkdir /tmp/router-vpn/check.lock 2>/dev/null; do N=$((N+1)); [ "$N" -le 15 ] || exit 1; sleep 1; done
+HAVE_CHECK_LOCK=1
+echo $$ > /tmp/router-vpn/check.lock/pid
+/usr/sbin/router-vpn-apply direct
+cp /etc/router-vpn/xray.json /etc/router-vpn/xray.previous.json
+cp "$TMP/config.json" /etc/router-vpn/xray.json.new
+chmod 600 /etc/router-vpn/xray.json.new
+mv /etc/router-vpn/xray.json.new /etc/router-vpn/xray.json
+/etc/init.d/xray restart
+sleep 2
+rm -f /tmp/router-vpn/check.lock/pid; rmdir /tmp/router-vpn/check.lock
+HAVE_CHECK_LOCK=0
+/usr/sbin/router-vpn-check
+logger -t router-vpn 'Subscription refreshed and configuration validated'

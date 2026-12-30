@@ -1,0 +1,168 @@
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "dns": {
+    "queryStrategy": "UseIPv4",
+    "servers": [
+      "localhost"
+    ]
+  },
+  "inbounds": [
+    {
+      "tag": "tproxy-am1",
+      "listen": "0.0.0.0",
+      "port": 12341,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "network": "tcp,udp",
+        "followRedirect": true
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls",
+          "quic"
+        ],
+        "routeOnly": true
+      },
+      "streamSettings": {
+        "sockopt": {
+          "tproxy": "tproxy"
+        }
+      }
+    },
+    {
+      "tag": "health-am1",
+      "listen": "127.0.0.1",
+      "port": 10811,
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": false
+      }
+    },
+    {
+      "tag": "dns-am1",
+      "listen": "127.0.0.1",
+      "port": 10531,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "1.1.1.1",
+        "port": 53,
+        "network": "tcp,udp"
+      }
+    },
+    {
+      "tag": "tproxy-am2",
+      "listen": "0.0.0.0",
+      "port": 12342,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "network": "tcp,udp",
+        "followRedirect": true
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls",
+          "quic"
+        ],
+        "routeOnly": true
+      },
+      "streamSettings": {
+        "sockopt": {
+          "tproxy": "tproxy"
+        }
+      }
+    },
+    {
+      "tag": "health-am2",
+      "listen": "127.0.0.1",
+      "port": 10812,
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": false
+      }
+    },
+    {
+      "tag": "dns-am2",
+      "listen": "127.0.0.1",
+      "port": 10532,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "1.1.1.1",
+        "port": 53,
+        "network": "tcp,udp"
+      }
+    }
+  ],
+  "outbounds": [],
+  "routing": {
+    "domainStrategy": "IPOnDemand",
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": [
+          "health-am1",
+          "dns-am1"
+        ],
+        "outboundTag": "proxy-am1"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "health-am2",
+          "dns-am2"
+        ],
+        "outboundTag": "proxy-am2"
+      },
+      {
+        "type": "field",
+        "domain": [
+          "domain:ru"
+        ],
+        "outboundTag": "direct"
+      },
+      {
+        "type": "field",
+        "ip": [
+          "ext:ru.dat:ru",
+          "ext:private.dat:private"
+        ],
+        "outboundTag": "direct"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "tproxy-am1"
+        ],
+        "outboundTag": "proxy-am1"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "tproxy-am2"
+        ],
+        "outboundTag": "proxy-am2"
+      }
+    ]
+  },
+  "geodata": {
+    "cron": "0 4 * * *",
+    "outbound": "direct",
+    "assets": [
+      {
+        "file": "ru.dat",
+        "url": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/dat/ru.dat"
+      },
+      {
+        "file": "private.dat",
+        "url": "https://raw.githubusercontent.com/Loyalsoldier/geoip/release/dat/private.dat"
+      }
+    ]
+  }
+}

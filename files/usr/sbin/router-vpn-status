@@ -1,0 +1,3 @@
+#!/bin/sh
+cat /tmp/router-vpn/status.json 2>/dev/null || echo '{"mode":"starting"}'
+/etc/init.d/xray status

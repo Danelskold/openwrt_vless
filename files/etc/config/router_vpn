@@ -1,0 +1,7 @@
+config router_vpn 'main'
+ option enabled '1'
+ option check_interval '20'
+ option probe_timeout '5'
+ option probe_url 'https://www.gstatic.com/generate_204'
+ option am1_label 'amsterdam-1'
+ option am2_label 'amsterdam-2'

@@ -1,0 +1,10 @@
+*.private.*
+*.ppk
+*.key
+*.agekey
+*.tar.gz
+subscription.txt
+wifi.txt
+xray.json
+xray.previous.json
+__pycache__/

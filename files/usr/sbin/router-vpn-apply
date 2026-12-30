@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+MODE="${1:-direct}"
+case "$MODE" in am1) DNSPORT=10531 ;; am2) DNSPORT=10532 ;; direct) DNSPORT=0 ;; *) exit 1 ;; esac
+mkdir -p /tmp/router-vpn/dnsmasq.d
+OLD="$(cat /tmp/router-vpn/mode 2>/dev/null || echo unknown)"
+if [ "$MODE" = "$OLD" ]; then
+ if [ "$MODE" = direct ]; then exit 0; fi
+ nft list table inet router_vpn >/dev/null 2>&1 && exit 0
+fi
+[ "$MODE" != direct ] || /usr/libexec/router-vpn-firewall direct
+DNS=/tmp/router-vpn/dnsmasq.d/10-router-vpn.conf
+if [ "$DNSPORT" = 0 ]; then
+ echo '# DHCP WAN resolvers' > "$DNS.new"
+else
+ printf 'no-resolv\nserver=127.0.0.1#%s\n' "$DNSPORT" > "$DNS.new"
+fi
+chmod 644 "$DNS.new"
+mv "$DNS.new" "$DNS"
+if ! /etc/init.d/dnsmasq restart >/dev/null 2>&1; then
+ MODE=direct
+ echo '# DHCP WAN resolvers' > "$DNS"
+ /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+fi
+if ! /usr/libexec/router-vpn-firewall "$MODE"; then
+ MODE=direct
+ /usr/libexec/router-vpn-firewall direct
+ echo '# DHCP WAN resolvers' > "$DNS"
+ /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+fi
+printf '%s\n' "$MODE" > /tmp/router-vpn/mode
+ADDRESS=""
+if [ "$MODE" != direct ]; then ADDRESS="$(jq -r --arg t "proxy-$MODE" '.outbounds[]|select(.tag==$t)|.settings.address' /etc/router-vpn/xray.json)"; fi
+jq -n --arg mode "$MODE" --arg address "$ADDRESS" --arg time "$(date -Iseconds)" '{mode:$mode,server:$address,changed_at:$time,priority:["am2","am1","direct"]}' > /tmp/router-vpn/status.json
+logger -t router-vpn "Mode changed: $OLD -> $MODE $ADDRESS"

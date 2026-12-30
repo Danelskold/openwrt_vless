@@ -1,0 +1,9 @@
+#!/bin/sh
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mkdir -p /tmp/router-vpn/dnsmasq.d
+trap '/usr/sbin/router-vpn-apply direct; exit 0' TERM INT
+while true; do
+ /usr/sbin/router-vpn-check || logger -t router-vpn 'Health check failed; retrying'
+ INTERVAL="$(uci -q get router_vpn.main.check_interval || echo 20)"
+ sleep "$INTERVAL" & wait $!
+done
